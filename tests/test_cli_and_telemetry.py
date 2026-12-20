@@ -260,7 +260,9 @@ def test_stamped_lines_carry_the_trace_inside_a_span() -> None:
     assert inside.startswith("inside trace_id=")
 
 
-def test_a_span_records_an_escaping_exception_and_fail_marks_one() -> None:
+def test_a_span_records_an_escaping_exception_and_fail_marks_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.trace.export import SimpleSpanProcessor
     from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
@@ -269,15 +271,11 @@ def test_a_span_records_an_escaping_exception_and_fail_marks_one() -> None:
     exporter = InMemorySpanExporter()
     provider = TracerProvider()
     provider.add_span_processor(SimpleSpanProcessor(exporter))
-    original = telemetry.tracer
-    telemetry.tracer = provider.get_tracer("t")
-    try:
-        with pytest.raises(ValueError), telemetry.span("boom", skipped=None, kept=1):
-            raise ValueError("x")
-        with telemetry.span("quiet") as current:
-            telemetry.fail(current, "no reason")
-    finally:
-        telemetry.tracer = original
+    monkeypatch.setattr(telemetry, "tracer", provider.get_tracer("t"))
+    with pytest.raises(ValueError), telemetry.span("boom", skipped=None, kept=1):
+        raise ValueError("x")
+    with telemetry.span("quiet") as current:
+        telemetry.fail(current, "no reason")
     boom, quiet = exporter.get_finished_spans()
     assert boom.status.status_code is StatusCode.ERROR
     assert dict(boom.attributes or {}) == {"kept": 1}

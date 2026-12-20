@@ -102,7 +102,9 @@ def test_a_rows_time() -> None:
     assert naive == datetime.fromisoformat("2026-12-08T07:00:00-05:00")
 
 
-def test_a_row_without_a_time_is_not_matched(tmp_path: Path) -> None:
+def test_a_row_without_a_time_is_not_matched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     cfg = _cfg(tmp_path)
     fake = FakeHA()
     biomarkers, _ = catalog.ensure(_ha(fake), Metrics(), try_create=True)
@@ -116,14 +118,13 @@ def test_a_row_without_a_time_is_not_matched(tmp_path: Path) -> None:
     }
     fake.observations.append(stray)
     original = sync._when
-    try:
-        sync._when = lambda row, tz: None if row["id"] == "stray" else original(row, tz)  # type: ignore[assignment]
-        r = sync.Reading("weight", "2026-12-08", datetime(2026, 12, 8, 7, tzinfo=TZ), 80.0)
-        counts = sync.write(
-            cfg, _ha(fake), biomarkers, [r], {"weight": datetime(2026, 12, 1).date()}, Metrics()
-        )
-    finally:
-        sync._when = original  # type: ignore[assignment]
+    monkeypatch.setattr(
+        sync, "_when", lambda row, tz: None if row["id"] == "stray" else original(row, tz)
+    )
+    r = sync.Reading("weight", "2026-12-08", datetime(2026, 12, 8, 7, tzinfo=TZ), 80.0)
+    counts = sync.write(
+        cfg, _ha(fake), biomarkers, [r], {"weight": datetime(2026, 12, 1).date()}, Metrics()
+    )
     assert counts["created"] == 1
 
 
@@ -146,24 +147,30 @@ def test_errors_carry_status_hint_and_detail() -> None:
     def answer(status: int, **kw: Any) -> HealthAssistant:
         return _client(lambda request: httpx.Response(status, **kw))
 
+    revoked = answer(401, json={"detail": "bad"})
     with pytest.raises(SyncError, match=r"HTTP 401 \(token revoked or expired\): bad"):
-        answer(401, json={"detail": "bad"}).units()
+        revoked.units()
+    text = answer(500, text="plain text")
     with pytest.raises(SyncError, match=r"HTTP 500: plain text"):
-        answer(500, text="plain text").units()
+        text.units()
+    listed = answer(422, json=[{"loc": 1}])
     with pytest.raises(SyncError, match=r'HTTP 422: \[\{"loc": 1\}\]'):
-        answer(422, json=[{"loc": 1}]).units()
+        listed.units()
+    html = answer(200, text="<html>")
     with pytest.raises(SyncError, match="not JSON"):
-        answer(200, text="<html>").units()
+        html.units()
+    conflict = answer(409, json={})
     with pytest.raises(SyncError, match="HTTP 409"):
-        answer(409, json={}).create_biomarker({"slug": "s"})
+        conflict.create_biomarker({"slug": "s"})
 
 
 def test_a_connection_failure_is_a_sync_error() -> None:
     def refuse(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("refused", request=request)
 
+    client = _client(refuse)
     with pytest.raises(SyncError, match="ConnectError"):
-        _client(refuse).biomarkers()
+        client.biomarkers()
 
 
 def test_the_host_header_is_sent_only_when_set() -> None:
@@ -304,3 +311,11 @@ def test_state_survives_as_json(tmp_path: Path) -> None:
     state.tried_create(time.time())
     state.save()
     assert json.loads((tmp_path / "state.json").read_text())["create_attempt_at"] > 0
+
+
+def test_an_existing_reading_without_a_value_is_rewritten() -> None:
+    r = sync.Reading("weight", "2026-12-08", datetime(2026, 12, 8, 7, tzinfo=TZ), 80.0)
+    when = {"effective_datetime": r.at.isoformat()}
+    assert not sync._same({**when, "value_quantity": {}}, r, TZ)
+    assert not sync._same({"value_quantity": {"value": 80.0}}, r, TZ)
+    assert sync._same({**when, "value_quantity": {"value": 80.0}}, r, TZ)

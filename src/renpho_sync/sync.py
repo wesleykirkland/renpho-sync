@@ -229,24 +229,37 @@ def readings(days: list[dict[str, Any]], tz: ZoneInfo) -> list[Reading]:
     grouping, so it stays put across DST."""
     out: dict[tuple[str, str], Reading] = {}
     for record in days:
-        ts = record.get("timeStamp")
-        if ts is None:
+        at = _weigh_in(record, tz)
+        if at is None:
             continue
-        ts = float(ts)
-        at = datetime.fromtimestamp(ts / 1000 if ts > 1e12 else ts, tz)
         day = at.date().isoformat()
         for m in catalog.METRICS:
-            value = record.get(m.key)
-            if value in (None, "", 0, "0"):
-                continue
-            try:
-                number = float(value)
-            except (TypeError, ValueError):
+            number = _number(record.get(m.key))
+            if number is None:
                 continue
             current = out.get((m.key, day))
             if current is None or at >= current.at:
                 out[(m.key, day)] = Reading(m.key, day, at, number)
     return sorted(out.values(), key=lambda r: (r.day, r.key))
+
+
+def _weigh_in(record: dict[str, Any], tz: ZoneInfo) -> datetime | None:
+    """A record's weigh-in time (Renpho sends seconds, older records milliseconds)."""
+    ts = record.get("timeStamp")
+    if ts is None:
+        return None
+    ts = float(ts)
+    return datetime.fromtimestamp(ts / 1000 if ts > 1e12 else ts, tz)
+
+
+def _number(value: Any) -> float | None:
+    """A metric's value, or None for a missing, zero (not measured) or unreadable one."""
+    if value in (None, "", 0, "0"):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def fetch(client: Any, friend_id: str, since: date, backfill: bool, tz: ZoneInfo) -> list[Reading]:
@@ -329,45 +342,64 @@ def write(
     for m in catalog.METRICS:
         if m.key not in since:
             continue
-        mine: dict[str, list[dict[str, Any]]] = {}
-        for row in ha.observations(cfg.patient_id, m.code, since[m.key].isoformat()):
-            if row.get("method") != METHOD:
-                continue
-            at = _when(row, cfg.tz)
-            if at is not None:
-                mine.setdefault(at.date().isoformat(), []).append(row)
-        dupes = sum(1 for rows in mine.values() if len(rows) > 1)
-        metrics.set("renpho_sync_duplicate_readings", dupes, metric=m.key)
-        if dupes:
-            log.warning("%s: %d day(s) hold more than one renpho-sync reading", m.key, dupes)
+        mine = _mine_by_day(cfg, ha, m, since[m.key], metrics)
         for r in by_key.get(m.key, []):
-            existing = mine.get(r.day)
-            if not existing:
-                ha.create_observation(body(cfg, m, biomarkers[m.key], r))
-                counts["created"] += 1
-                metrics.inc("renpho_sync_readings_written_total", metric=m.key, action="created")
-                continue
-            row = existing[0]
-            at = _when(row, cfg.tz)
-            value = _value(row)
-            if (
-                value is not None
-                and abs(value - r.value) < 1e-6
-                and at is not None
-                and abs((at - r.at).total_seconds()) < 1
-            ):
-                counts["unchanged"] += 1
-                continue
-            ha.update_observation(
-                str(row["id"]),
-                {
-                    "value_quantity": {"value": r.value, "unit": m.unit},
-                    "effective_datetime": r.at.isoformat(),
-                },
-            )
-            counts["updated"] += 1
-            metrics.inc("renpho_sync_readings_written_total", metric=m.key, action="updated")
+            action = _apply(cfg, ha, m, biomarkers[m.key], r, mine.get(r.day))
+            counts[action] += 1
+            if action != "unchanged":
+                metrics.inc("renpho_sync_readings_written_total", metric=m.key, action=action)
     return counts
+
+
+def _mine_by_day(
+    cfg: Config, ha: HealthAssistant, m: catalog.Metric, since: date, metrics: Metrics
+) -> dict[str, list[dict[str, Any]]]:
+    """renpho-sync's own readings of one metric since ``since``, by local day; counts
+    (and leaves alone) days that hold more than one."""
+    mine: dict[str, list[dict[str, Any]]] = {}
+    for row in ha.observations(cfg.patient_id, m.code, since.isoformat()):
+        if row.get("method") != METHOD:
+            continue
+        at = _when(row, cfg.tz)
+        if at is not None:
+            mine.setdefault(at.date().isoformat(), []).append(row)
+    dupes = sum(1 for rows in mine.values() if len(rows) > 1)
+    metrics.set("renpho_sync_duplicate_readings", dupes, metric=m.key)
+    if dupes:
+        log.warning("%s: %d day(s) hold more than one renpho-sync reading", m.key, dupes)
+    return mine
+
+
+def _same(row: dict[str, Any], r: Reading, tz: ZoneInfo) -> bool:
+    value, at = _value(row), _when(row, tz)
+    if value is None or at is None:
+        return False
+    return abs(value - r.value) < 1e-6 and abs((at - r.at).total_seconds()) < 1
+
+
+def _apply(
+    cfg: Config,
+    ha: HealthAssistant,
+    m: catalog.Metric,
+    biomarker: dict[str, Any],
+    r: Reading,
+    existing: list[dict[str, Any]] | None,
+) -> str:
+    """Create, update or leave one day's reading; returns which."""
+    if not existing:
+        ha.create_observation(body(cfg, m, biomarker, r))
+        return "created"
+    row = existing[0]
+    if _same(row, r, cfg.tz):
+        return "unchanged"
+    ha.update_observation(
+        str(row["id"]),
+        {
+            "value_quantity": {"value": r.value, "unit": m.unit},
+            "effective_datetime": r.at.isoformat(),
+        },
+    )
+    return "updated"
 
 
 # --- the pass ----------------------------------------------------------------------
@@ -473,8 +505,9 @@ def one_pass(
             metrics.set("renpho_sync_last_run_duration_seconds", time.time() - started)
             telemetry.fail(root, f"{stage} failed")
             # renpho-api's errors carry endpoint, code and message; SyncError's are
-            # written to be safe. Neither holds a measurement value.
-            log.error("pass failed at %s: %s: %s", stage, type(exc).__name__, exc)
+            # written to be safe. Neither holds a measurement value. One line on
+            # purpose: a traceback per failed hourly pass adds nothing in Loki.
+            log.error("pass failed at %s: %s: %s", stage, type(exc).__name__, exc)  # NOSONAR
             return False
         finally:
             if own_ha:

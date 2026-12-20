@@ -24,7 +24,8 @@ from renpho_sync.metrics import Metrics
 
 log = logging.getLogger("renpho_sync")
 
-LOINC = "http://loinc.org"
+# A FHIR code-system URI: defined with http://, never fetched.
+LOINC = "http://loinc.org"  # NOSONAR
 
 
 @dataclass(frozen=True)

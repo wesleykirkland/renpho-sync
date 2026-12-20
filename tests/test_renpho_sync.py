@@ -190,12 +190,13 @@ def test_unconfigured_names_every_missing_secret(tmp_path: Path) -> None:
 def test_friend_is_the_only_one_or_the_configured_one() -> None:
     assert resolve_friend(FakeRenpho([]), "") == "1234567890"
     assert resolve_friend(FakeRenpho([], ["1", "2"]), "2") == "2"
+    two, none, one = FakeRenpho([], ["1", "2"]), FakeRenpho([], []), FakeRenpho([])
     with pytest.raises(SyncError, match="2 friends; set RENPHO_SYNC_FRIEND_ID"):
-        resolve_friend(FakeRenpho([], ["1", "2"]), "")
+        resolve_friend(two, "")
     with pytest.raises(SyncError, match="no friends"):
-        resolve_friend(FakeRenpho([], []), "")
+        resolve_friend(none, "")
     with pytest.raises(SyncError, match="not among"):
-        resolve_friend(FakeRenpho([]), "999")
+        resolve_friend(one, "999")
 
 
 # --- Renpho records -> readings ------------------------------------------------------
@@ -234,7 +235,8 @@ def test_every_metric_has_a_unique_code() -> None:
 def test_catalog_adds_missing_biomarkers_once_and_never_a_unit(tmp_path: Path) -> None:
     fake = FakeHA()
     found, missing = catalog.ensure(_ha(fake), Metrics(), try_create=True)
-    assert set(found) == {m.key for m in catalog.METRICS} and missing == []
+    assert set(found) == {m.key for m in catalog.METRICS}
+    assert missing == []
     assert found["weight"]["slug"] == "weight-dosing"  # reused, not duplicated
     assert len(fake.biomarkers) == 2 + 6
     assert ("POST", "/biomarkers/units") not in fake.requests
@@ -251,7 +253,8 @@ def test_catalog_adds_missing_biomarkers_once_and_never_a_unit(tmp_path: Path) -
 def test_catalog_tolerates_the_500_after_save(tmp_path: Path) -> None:
     fake = FakeHA(fail_create_with_500=True)
     found, missing = catalog.ensure(_ha(fake), Metrics(), try_create=True)
-    assert set(found) == {m.key for m in catalog.METRICS} and missing == []
+    assert set(found) == {m.key for m in catalog.METRICS}
+    assert missing == []
 
 
 def test_the_seed_pack_slugs_and_units_match(tmp_path: Path) -> None:
