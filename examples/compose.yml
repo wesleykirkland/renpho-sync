@@ -1,0 +1,40 @@
+# renpho-sync next to Health Assistant. Adjust the service names and networks to
+# your own deployment; secrets come from an .env file beside this one.
+#
+#   RENPHO_SYNC_RENPHO_EMAIL=...      RENPHO_SYNC_RENPHO_PASSWORD=...   (the reader account)
+#   RENPHO_SYNC_HA_API_TOKEN=ha_pat_...
+#   RENPHO_SYNC_HA_PATIENT_ID=<uuid of the Health Assistant patient>
+
+services:
+  renpho-sync:
+    image: ghcr.io/wesleykirkland/renpho-sync:0.1.0
+    container_name: renpho-sync
+    restart: unless-stopped
+    environment:
+      # Readings land on the local day of the weigh-in: set this to where the scale is.
+      TZ: UTC
+      RENPHO_SYNC_RENPHO_EMAIL: ${RENPHO_SYNC_RENPHO_EMAIL:-}
+      RENPHO_SYNC_RENPHO_PASSWORD: ${RENPHO_SYNC_RENPHO_PASSWORD:-}
+      # Only when the reader has more than one friend.
+      RENPHO_SYNC_FRIEND_ID: ${RENPHO_SYNC_FRIEND_ID:-}
+      # Either Health Assistant's public URL (leave HA_HOST out), or its backend
+      # container plus the host name in its APP_URL:
+      HA_URL: http://health-assistant-backend:8000
+      HA_HOST: health.example.com
+      RENPHO_SYNC_HA_API_TOKEN: ${RENPHO_SYNC_HA_API_TOKEN:-}
+      RENPHO_SYNC_HA_PATIENT_ID: ${RENPHO_SYNC_HA_PATIENT_ID:-}
+      # Optional: OpenTelemetry (traces + metrics over OTLP). Unset: off.
+      # OTEL_SERVICE_NAME: renpho-sync
+      # OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+      # OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+    volumes:
+      # The reader's Renpho session (a 90-day token) and the pass state.
+      - renpho-sync_state:/state
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 256M
+
+volumes:
+  renpho-sync_state:
