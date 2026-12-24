@@ -6,9 +6,11 @@ generated secrets. These fixtures then, over Health Assistant's own API:
 - the first-run setup (a system admin and a tenant) and the default catalog;
 - the patient the readings belong to, with a clinic visit's weight and BMI
   imported as FHIR (how those definitions reach a real catalog: the default one
-  has neither, and a token cannot make them: 0.17.1 and 0.18.2 refuse it);
-- renpho-sync's API token: catalog:read / catalog:create / clinical:read /
-  clinical:write, for that patient only;
+  has neither);
+- renpho-sync's API token, made by a Manager account (a tenant role): catalog:read /
+  catalog:create / clinical:read / clinical:write, for that patient only. A token
+  made by the setup account (a system admin) cannot add catalog rows: its creates
+  are system-scoped and Health Assistant 0.18.2 answers 500 (row-level security);
 
 and run renpho-sync (`docker compose run --rm renpho-sync once`) as many times as a
 test asks, with the friend's weigh-ins the test writes to data/days.json (read by
@@ -35,6 +37,7 @@ DAYS = HERE / "data" / "days.json"
 HA_URL = f"http://127.0.0.1:{os.environ.get('E2E_HA_PORT', '18100')}"
 HA_HOST = "health.e2e.test"
 ADMIN = ("admin@example.com", "e2e-admin-password")
+SYNC = ("renpho@example.com", "e2e-renpho-password")
 
 # The clinic visit: one weight and one BMI, as a provider's FHIR export has them.
 CLINIC_WEIGHT = 81.25
@@ -143,8 +146,27 @@ def _set_up_health_assistant(setup_token: str) -> tuple[str, str]:
             "import the clinic visit",
         ).json()
         assert result.get("failed_records") == 0, result
-        token = _ok(
+        user = _ok(
             admin.post(
+                "/users",
+                json={"email": SYNC[0], "password": SYNC[1], "full_name": "Renpho sync"},
+            ),
+            "create renpho-sync's account",
+        ).json()
+        # A role change needs the admin's password again.
+        _ok(
+            admin.post("/auth/step-up", json={"action": "role_change", "password": ADMIN[1]}),
+            "step up for the role change",
+        )
+        _ok(admin.put(f"/users/{user['id']}", params={"role": "MANAGER"}), "make it a Manager")
+    with _ha_http() as anon:
+        login = _ok(
+            anon.post("/auth/login", data={"username": SYNC[0], "password": SYNC[1]}),
+            "sign in as renpho-sync's account",
+        )
+    with _ha_http(login.json()["access_token"]) as manager:
+        token = _ok(
+            manager.post(
                 "/me/api-tokens",
                 json={
                     "name": "renpho-sync",

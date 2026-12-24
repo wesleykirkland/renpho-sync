@@ -25,12 +25,11 @@ from renpho_sync.sync import METHOD
 TZ = ZoneInfo("Europe/Amsterdam")  # compose.yml's TZ for renpho-sync
 START = datetime(2026, 3, 1, 6, 15, tzinfo=UTC)
 DAYS = 30  # more than the stand-in's page of 20: renpho-api has to page back
-# The definitions a fresh catalog has: weight and BMI from the clinic import, body
-# fat, bone mass and BMR from the default catalog. Water, muscle mass and visceral
-# fat have none, and a token's create of them is refused (500: 0.17.1, issue #370;
-# 0.18.2, row-level security on biomarker_definitions).
-SYNCED = {"weight", "bmi", "bodyfat", "bone", "bmr"}
-UNMAPPED = {"water", "muscle", "visfat"}
+# A fresh catalog has weight and BMI (the clinic import), body fat, bone mass and BMR
+# (the default catalog). Water, muscle mass and visceral fat have none: the sync adds
+# them with its token (0.17.1 refused every hand-made definition, issue #370).
+SYNCED = {"weight", "bmi", "bodyfat", "bone", "bmr", "water", "muscle", "visfat"}
+MADE = {"water", "muscle", "visfat"}
 
 
 def _day(i: int, at: datetime | None = None, **values: float) -> dict[str, Any]:
@@ -122,18 +121,17 @@ def test_the_clinic_reading_on_the_same_code_is_left_alone(
     assert clinic[0]["value_quantity"]["value"] == pytest.approx(CLINIC_WEIGHT)
 
 
-def test_metrics_without_a_definition_wait_for_one(
+def test_missing_definitions_are_made_by_the_sync(
     first_pass: str, stack: Stack, ha: HealthAssistant
 ) -> None:
-    # 0.17.1 and 0.18.2 answer 500 and roll each hand-made definition back. When this fails,
-    # Health Assistant can make them: the three metrics should then sync too.
-    for key in sorted(UNMAPPED):
+    # 0.17.1 answered 500 and rolled each hand-made definition back (issue #370).
+    for key in sorted(MADE):
         m = next(m for m in catalog.METRICS if m.key == key)
-        assert f"tried to add biomarker {m.slug}" in first_pass
-        assert not _mine(ha, stack.patient_id, key)
+        assert f"tried to add biomarker {m.slug} (HTTP 201)" in first_pass
+        assert len(_mine(ha, stack.patient_id, key)) == DAYS
     codes = {str(b.get("code")) for b in ha.biomarkers()}
-    assert not codes & {m.code for m in catalog.METRICS if m.key in UNMAPPED}
-    assert "no definition for water, muscle, visfat" in first_pass
+    assert {m.code for m in catalog.METRICS if m.key in MADE} <= codes
+    assert "no definition for" not in first_pass
 
 
 def test_a_second_pass_changes_nothing_and_does_not_retry_creates(
@@ -169,11 +167,13 @@ def test_a_new_day_is_added(first_pass: str, stack: Stack, ha: HealthAssistant) 
     assert len(_mine(ha, stack.patient_id, "bmr")) == DAYS + 1
 
 
-def test_backfill_rereads_everything_and_retries_the_creates(first_pass: str, stack: Stack) -> None:
+def test_backfill_rereads_everything_and_creates_nothing_twice(
+    first_pass: str, stack: Stack
+) -> None:
     log = _ok(stack.sync("--backfill"))
     assert "(backfill)" in log
     assert _counts(log)[:2] == (0, 0)
-    assert "tried to add biomarker body-water" in log
+    assert "tried to add biomarker" not in log  # every definition exists by now
 
 
 def test_no_log_line_holds_a_measurement_value(first_pass: str, stack: Stack) -> None:

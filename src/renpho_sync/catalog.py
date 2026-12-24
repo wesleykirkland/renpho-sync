@@ -85,8 +85,9 @@ METRICS: tuple[Metric, ...] = (
 # Where the definitions come from on Health Assistant 0.17.1 (checked live
 # 2026-12-20): every hand-made catalog write - unit or biomarker, API or app - rolls
 # back (seed_item_provenance row-level security, upstream #370; fixed by #372 in 0.18).
-# On 0.18.2 (checked 2026-12-23) a token's biomarker create still answers 500, now on
-# biomarker_definitions row-level security. Seed applies are unaffected, and seed pack v2026.12.10.1
+# On 0.18.2 (checked 2026-12-24) a token made by a tenant role (Admin, Manager) makes
+# them; one made by the setup system admin answers 500 (its creates are system-scoped,
+# which the token's row-level security context refuses). Seed applies are unaffected, and seed pack v2026.12.10.1
 # (health-assistant-seeds) carries body-fat, bone-mass and basal-metabolic-rate plus
 # the kg and kcal/day units; an admin applies it on the Sources page. Body water,
 # muscle mass and visceral fat are in no pack. So renpho-sync never creates units,

@@ -45,9 +45,10 @@ there.)
 
 1. **Reader account.** Create it, then in the owner's Renpho app add it as a friend and accept
    the request.
-2. **Health Assistant token.** As an account that has the patient: Settings → Security → API
-   tokens, a token with `clinical:read`, `clinical:write`, `catalog:read` and `catalog:create`,
-   for that patient. Note the patient's UUID.
+2. **Health Assistant token.** As an **Admin or Manager** account that has the patient (not the
+   setup account, which is a system admin: see "Missing definitions"): Settings → Security →
+   API tokens, a token with `clinical:read`, `clinical:write`, `catalog:read` and
+   `catalog:create`, for that patient. Note the patient's UUID.
 3. Copy [`examples/compose.yml`](examples/compose.yml) next to your Health Assistant services,
    and put the credentials in an `.env` beside it.
 4. `docker compose up -d renpho-sync`. Until the required settings are present, renpho-sync
@@ -98,16 +99,17 @@ local day.
   readings with its own method. The custom codes and slugs are the ones Health Assistant's
   Health Connect type map and default catalog use: a fresh 0.17.1 and 0.18.2 catalog already
   has `body-fat`, `bone-mass` and `basal-metabolic-rate`.
-- **Missing definitions.** renpho-sync tries to add a missing one, but Health Assistant refuses
-  it. 0.17.1 refused every hand-made catalog row, unit or biomarker, API or app (a 500, rolled
-  back: `seed_item_provenance` row-level security, upstream issue #370, fixed in 0.18). On 0.18.2
-  a biomarker create with an API token still answers 500 (row-level security on
-  `biomarker_definitions`; a Manager's sign-in is not affected, which renpho-sync cannot use for
-  the sync). So it never adds units, tries a missing definition at most once a day
-  (`once --backfill` retries at once), and syncs the metrics that have one. A metric without one
-  shows as `renpho_sync_metric_unmapped{metric}` = 1 and a warning each pass; when its definition
-  appears (made by hand in Health Assistant, or by a release that takes the create), the next
-  pass backfills its whole history. Until then body water, muscle mass and visceral fat wait.
+- **Missing definitions.** renpho-sync adds a missing one (body water, muscle mass, visceral
+  fat are in no default catalog) with the token's own role, which must be a tenant role:
+  **make the token as an Admin or Manager.** A token made by the setup account, a system
+  admin, cannot: its creates are system-scoped, which a token's row-level security context
+  refuses (Health Assistant 0.18.2 answers 500), so those metrics wait. 0.17.1 refused every
+  hand-made catalog row for everyone (a 500, rolled back: `seed_item_provenance` row-level
+  security, upstream issue #370, fixed in 0.18). renpho-sync never adds units, tries a
+  missing definition at most once a day (`once --backfill` retries at once), and syncs the
+  metrics that have one. A metric without one shows as `renpho_sync_metric_unmapped{metric}` = 1
+  and a warning each pass; when its definition appears (made by hand, or by a token that may
+  make it), the next pass backfills its whole history.
 - **Changes.** A second weigh-in later the same day replaces that day's readings on the next
   pass. Nothing is ever deleted.
 - **Identity.** Health Assistant's REST create ignores `external_id`, so a reading's identity is
@@ -175,12 +177,12 @@ mise run e2e                       # end to end, against Health Assistant and a 
 `mise run e2e` (`scripts/e2e.sh`) builds the image and runs it against the Health Assistant
 version pinned in `tests/e2e/compose.yml`, set up from scratch over its own API: the first-run
 setup, its default catalog, a patient with a clinic visit's weight and BMI imported as FHIR, and a
-token scoped to that patient. Renpho's cloud cannot be tested against (one session per account,
+token, made by a Manager account, scoped to that patient. Renpho's cloud cannot be tested against (one session per account,
 real people's data), so `tests/e2e/fake_renpho.py` stands in for it, speaking what renpho-api
 sends and reads (its encrypted login, friends list and paged friend trend), run from the image
 under test. `tests/e2e/test_e2e.py` then runs `renpho-sync once` and checks: the backfill (every
-metric with a definition, value, unit, time and method; the clinic reading left alone), the
-metrics Health Assistant cannot define (tried once, left unsynced), a pass that changes nothing, a later
+metric, value, unit, time and method; the clinic reading left alone), the definitions it adds for
+the three metrics no default catalog has, a pass that changes nothing, a later
 weigh-in on a synced day (updated in place), a new day, `--backfill`, and that no log line holds a
 measurement value.
 
