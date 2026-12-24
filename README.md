@@ -15,7 +15,9 @@ scale ──Bluetooth──▶ owner's Renpho app ──▶ Renpho cloud ──f
                                                                                   /state (session, last day)
 ```
 
-It is not affiliated with Renpho or Health Assistant. Renpho has no official API; renpho-sync
+It is not affiliated with Renpho or Health Assistant. It is one of the
+[community integrations](https://github.com/health-assistant-io/health-assistant/discussions/411)
+([discussion](https://github.com/health-assistant-io/health-assistant/discussions/419)). Renpho has no official API; renpho-sync
 uses [renpho-api](https://pypi.org/project/renpho-api/) (pinned exactly), which talks only to
 `cloud.renpho.com`.
 
@@ -35,7 +37,7 @@ there.)
 
 - A Renpho account for the reader, with an email and a password (not Google or Apple sign-in:
   those have no password the API can use), added as a friend in the owner's Renpho app.
-- Health Assistant, tested against **0.17.1**, with the patient the readings belong to and an API
+- Health Assistant, tested against **0.18.2**, with the patient the readings belong to and an API
   token (below).
 - Docker, or Python 3.12+ with [uv](https://docs.astral.sh/uv/).
 
@@ -94,16 +96,18 @@ local day.
 - **Definitions.** Weight and BMI land on the LOINC rows clinic vitals use (a FHIR import of a
   clinic visit creates them), so one trend line holds both; renpho-sync only ever touches
   readings with its own method. The custom codes and slugs are the ones Health Assistant's
-  Health Connect type map and default catalog use: a fresh 0.17.1 catalog already has
-  `body-fat`, `bone-mass` and `basal-metabolic-rate`.
-- **Missing definitions.** renpho-sync tries to add a missing one, but Health Assistant 0.17.1
-  refuses every hand-made catalog row, unit or biomarker, API or app (a 500, rolled back:
-  `seed_item_provenance` row-level security, upstream issue #370, fixed after that release). So
-  it never adds units, tries a missing definition at most once a day (`once --backfill` retries
-  at once), and syncs the metrics that have one. A metric without one shows as
-  `renpho_sync_metric_unmapped{metric}` = 1 and a warning each pass; when its definition appears,
-  the next pass backfills its whole history. On 0.17.1 body water, muscle mass and visceral fat
-  wait for a release with the fix.
+  Health Connect type map and default catalog use: a fresh 0.17.1 and 0.18.2 catalog already
+  has `body-fat`, `bone-mass` and `basal-metabolic-rate`.
+- **Missing definitions.** renpho-sync tries to add a missing one, but Health Assistant refuses
+  it. 0.17.1 refused every hand-made catalog row, unit or biomarker, API or app (a 500, rolled
+  back: `seed_item_provenance` row-level security, upstream issue #370, fixed in 0.18). On 0.18.2
+  a biomarker create with an API token still answers 500 (row-level security on
+  `biomarker_definitions`; a Manager's sign-in is not affected, which renpho-sync cannot use for
+  the sync). So it never adds units, tries a missing definition at most once a day
+  (`once --backfill` retries at once), and syncs the metrics that have one. A metric without one
+  shows as `renpho_sync_metric_unmapped{metric}` = 1 and a warning each pass; when its definition
+  appears (made by hand in Health Assistant, or by a release that takes the create), the next
+  pass backfills its whole history. Until then body water, muscle mass and visceral fat wait.
 - **Changes.** A second weigh-in later the same day replaces that day's readings on the next
   pass. Nothing is ever deleted.
 - **Identity.** Health Assistant's REST create ignores `external_id`, so a reading's identity is
@@ -176,7 +180,7 @@ real people's data), so `tests/e2e/fake_renpho.py` stands in for it, speaking wh
 sends and reads (its encrypted login, friends list and paged friend trend), run from the image
 under test. `tests/e2e/test_e2e.py` then runs `renpho-sync once` and checks: the backfill (every
 metric with a definition, value, unit, time and method; the clinic reading left alone), the
-metrics 0.17.1 cannot define (tried once, left unsynced), a pass that changes nothing, a later
+metrics Health Assistant cannot define (tried once, left unsynced), a pass that changes nothing, a later
 weigh-in on a synced day (updated in place), a new day, `--backfill`, and that no log line holds a
 measurement value.
 

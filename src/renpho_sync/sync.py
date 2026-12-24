@@ -465,7 +465,7 @@ def one_pass(
             if missing:
                 log.warning(
                     "catalog: no definition for %s; not synced until one exists (Health "
-                    "Assistant 0.17.1 refuses hand-made catalog rows, see the README)",
+                    "Assistant refuses a token's hand-made catalog rows, see the README)",
                     ", ".join(missing),
                 )
             per_metric = {
