@@ -6,7 +6,7 @@ generated secrets. These fixtures then, over Health Assistant's own API:
 - the first-run setup (a system admin and a tenant) and the default catalog;
 - the patient the readings belong to, with a clinic visit's weight and BMI
   imported as FHIR (how those definitions reach a real catalog: the default one
-  has neither, and 0.17.1 refuses hand-made ones);
+  has neither, and a token cannot make them: 0.17.1 and 0.18.2 refuse it);
 - renpho-sync's API token: catalog:read / catalog:create / clinical:read /
   clinical:write, for that patient only;
 

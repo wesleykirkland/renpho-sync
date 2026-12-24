@@ -25,9 +25,10 @@ from renpho_sync.sync import METHOD
 TZ = ZoneInfo("Europe/Amsterdam")  # compose.yml's TZ for renpho-sync
 START = datetime(2026, 3, 1, 6, 15, tzinfo=UTC)
 DAYS = 30  # more than the stand-in's page of 20: renpho-api has to page back
-# The definitions a fresh 0.17.1 has: weight and BMI from the clinic import, body
+# The definitions a fresh catalog has: weight and BMI from the clinic import, body
 # fat, bone mass and BMR from the default catalog. Water, muscle mass and visceral
-# fat have none, and 0.17.1 refuses to make them (Health Assistant issue #370).
+# fat have none, and a token's create of them is refused (500: 0.17.1, issue #370;
+# 0.18.2, row-level security on biomarker_definitions).
 SYNCED = {"weight", "bmi", "bodyfat", "bone", "bmr"}
 UNMAPPED = {"water", "muscle", "visfat"}
 
@@ -124,7 +125,7 @@ def test_the_clinic_reading_on_the_same_code_is_left_alone(
 def test_metrics_without_a_definition_wait_for_one(
     first_pass: str, stack: Stack, ha: HealthAssistant
 ) -> None:
-    # 0.17.1 answers 500 and rolls each hand-made definition back. When this fails,
+    # 0.17.1 and 0.18.2 answer 500 and roll each hand-made definition back. When this fails,
     # Health Assistant can make them: the three metrics should then sync too.
     for key in sorted(UNMAPPED):
         m = next(m for m in catalog.METRICS if m.key == key)
